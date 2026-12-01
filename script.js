@@ -175,7 +175,7 @@ function showSyncNotice(msg, isError = false) {
 
 function mergeOrdersUnique(incomingList) {
     const map = new Map();
-    [...incomingList, ...orders].forEach(o => {
+    incomingList.forEach(o => {
         if (o && o.id !== undefined && o.id !== null) {
             map.set(Number(o.id), o);
         }
@@ -184,29 +184,40 @@ function mergeOrdersUnique(incomingList) {
 }
 
 async function syncOrdersAcrossDevices() {
+    let fetchedFromCloud = false;
     let fetched = [];
+    let cloudErr = null;
+
     try {
         const dbRows = await sbRequest("orders?select=*&order=id.desc");
+        fetchedFromCloud = true;
         if (Array.isArray(dbRows)) {
             fetched = dbRows.map(r => (r.data && typeof r.data === "object" ? { ...r.data, id: Number(r.data.id || r.id), status: r.status || r.data.status || "Processing" } : r));
         }
-    } catch (_) {}
+    } catch (err) {
+        cloudErr = err;
+    }
 
-    if (fetched.length === 0) {
+    if (!fetchedFromCloud) {
         try {
             const res = await fetch("/api/orders");
             if (res.ok) {
                 const data = await res.json();
-                if (Array.isArray(data.orders)) fetched = data.orders;
+                if (Array.isArray(data.orders)) {
+                    fetchedFromCloud = true;
+                    fetched = data.orders;
+                }
             }
         } catch (_) {}
     }
 
-    if (fetched.length > 0) {
+    if (fetchedFromCloud) {
         orders = mergeOrdersUnique(fetched);
         safeSaveStorage("store_orders", orders);
         renderAdminOrdersList();
         renderAdminAnalytics();
+    } else if (cloudErr) {
+        console.warn("Orders cloud sync warning:", cloudErr.message);
     }
 }
 
@@ -754,12 +765,13 @@ function handleReviewSubmit(e) {
     });
 }
 
-function handleTrackOrder() {
-    orders = readOrdersFromStorage();
+async function handleTrackOrder() {
     const phone = (document.getElementById("trackPhoneInput")?.value || "").trim();
     const resultBox = document.getElementById("trackResult");
     if (!resultBox) return;
     if (!phone) { resultBox.innerHTML = "<p style='color:red;'>Please enter a phone number.</p>"; return; }
+    await syncOrdersAcrossDevices();
+    orders = readOrdersFromStorage();
     const userOrders = orders.filter(o => String(o.phone).trim() === phone);
     if (userOrders.length === 0) {
         resultBox.innerHTML = "<p style='color:#777;'>No orders found with this phone number.</p>";
@@ -879,7 +891,7 @@ async function handleOrderConfirm(e) {
         date: new Date().toLocaleDateString()
     };
 
-    orders = mergeOrdersUnique([newOrder]);
+    orders = mergeOrdersUnique([newOrder, ...readOrdersFromStorage()]);
     safeSaveStorage("store_orders", orders);
 
     try {
@@ -888,7 +900,9 @@ async function handleOrderConfirm(e) {
             headers: { "Prefer": "return=minimal" },
             body: JSON.stringify({ id: newOrder.id, status: newOrder.status, data: newOrder })
         });
-    } catch (_) {}
+    } catch (err) {
+        alert("Supabase-এ অর্ডার সেভ হয়নি: " + err.message + "\nআগে SQL দিয়ে orders টেবিল ও policy তৈরি করে নাও।");
+    }
 
     fetch("/api/orders", {
         method: "POST",
@@ -995,9 +1009,12 @@ function renderAdminOrdersList() {
     }
     container.innerHTML = orders.map(o => `
         <div style="border:1px solid #e2e8f0; padding:10px; border-radius:6px; margin-bottom:10px; background:#f8fafc;">
-            <div style="display:flex; justify-content:space-between; align-items:center;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
                 <strong>Order #${o.id} - ${o.name}</strong>
-                <span style="font-size:12px; font-weight:bold; color:#1a365d;">৳${o.total}</span>
+                <div style="display:flex; align-items:center; gap:8px;">
+                    <span style="font-size:12px; font-weight:bold; color:#1a365d;">৳${o.total}</span>
+                    <button type="button" onclick="deleteOrderById(${o.id})" style="background:#dc2626; color:#fff; border:none; padding:4px 9px; border-radius:4px; cursor:pointer; font-size:11px; font-weight:600;">Delete</button>
+                </div>
             </div>
             <p style="font-size:12px; color:#555; margin-top:4px;">Phone: ${o.phone} | Address: ${o.address || "N/A"}</p>
             <p style="font-size:11px; color:#475569; margin-top:4px;">
@@ -1016,6 +1033,28 @@ function renderAdminOrdersList() {
     `).join("");
 }
 
+async function deleteOrderById(orderId) {
+    if (!confirm(`Order #${orderId} ডিলিট করতে চান?`)) return;
+    try {
+        await sbRequest(`orders?id=eq.${orderId}`, {
+            method: "DELETE",
+            headers: { "Prefer": "return=minimal" }
+        });
+    } catch (err) {
+        alert("Supabase থেকে অর্ডার ডিলিট করতে সমস্যা হয়েছে: " + err.message);
+        return;
+    }
+
+    fetch(`/api/orders/${orderId}`, {
+        method: "DELETE"
+    }).catch(() => {});
+
+    orders = readOrdersFromStorage().filter(o => Number(o.id) !== Number(orderId));
+    safeSaveStorage("store_orders", orders);
+    renderAdminOrdersList();
+    renderAdminAnalytics();
+}
+
 async function updateOrderStatus(orderId, newStatus) {
     orders = readOrdersFromStorage();
     const order = orders.find(o => Number(o.id) === Number(orderId));
@@ -1028,7 +1067,9 @@ async function updateOrderStatus(orderId, newStatus) {
                 headers: { "Prefer": "return=minimal" },
                 body: JSON.stringify({ status: newStatus, data: order })
             });
-        } catch (_) {}
+        } catch (err) {
+            alert("Status আপডেট করতে সমস্যা হয়েছে: " + err.message);
+        }
         fetch(`/api/orders/${orderId}`, {
             method: "PATCH",
             headers: { "Content-Type": "application/json" },
