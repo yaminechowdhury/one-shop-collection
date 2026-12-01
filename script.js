@@ -154,6 +154,7 @@ let activeCombo = null;
 let currentStylePersona = "men";
 let editingProductId = null;
 let latestRandomSet = null;
+let isSupabaseCatalogLoaded = false;
 
 function safeSaveStorage(key, value) {
     try {
@@ -172,19 +173,41 @@ function showSyncNotice(msg, isError = false) {
     }
 }
 
-async function syncOrdersFromBackend() {
+function mergeOrdersUnique(incomingList) {
+    const map = new Map();
+    [...incomingList, ...orders].forEach(o => {
+        if (o && o.id !== undefined && o.id !== null) {
+            map.set(Number(o.id), o);
+        }
+    });
+    return Array.from(map.values()).sort((a, b) => Number(b.id) - Number(a.id));
+}
+
+async function syncOrdersAcrossDevices() {
+    let fetched = [];
     try {
-        const res = await fetch("/api/orders");
-        if (res.ok) {
-            const data = await res.json();
-            if (Array.isArray(data.orders) && data.orders.length > 0) {
-                orders = data.orders;
-                safeSaveStorage("store_orders", orders);
-                renderAdminOrdersList();
-                renderAdminAnalytics();
-            }
+        const dbRows = await sbRequest("orders?select=*&order=id.desc");
+        if (Array.isArray(dbRows)) {
+            fetched = dbRows.map(r => (r.data && typeof r.data === "object" ? { ...r.data, id: Number(r.data.id || r.id), status: r.status || r.data.status || "Processing" } : r));
         }
     } catch (_) {}
+
+    if (fetched.length === 0) {
+        try {
+            const res = await fetch("/api/orders");
+            if (res.ok) {
+                const data = await res.json();
+                if (Array.isArray(data.orders)) fetched = data.orders;
+            }
+        } catch (_) {}
+    }
+
+    if (fetched.length > 0) {
+        orders = mergeOrdersUnique(fetched);
+        safeSaveStorage("store_orders", orders);
+        renderAdminOrdersList();
+        renderAdminAnalytics();
+    }
 }
 
 async function syncFromSupabase() {
@@ -210,41 +233,38 @@ async function syncFromSupabase() {
             banners = dbBanners.map(b => b.img);
             safeSaveStorage("store_banners", banners);
         }
+        isSupabaseCatalogLoaded = true;
         renderProducts();
         renderBanners();
         startSlider();
         renderAdminProductList();
         renderAdminBannerList();
         renderAdminAnalytics();
+        if (typeof renderProductDetailPage === "function") {
+            renderProductDetailPage();
+        }
         showSyncNotice(`Supabase Connected (${products.length} products, ${banners.length} banners)`);
     } catch (err) {
+        isSupabaseCatalogLoaded = true;
+        if (typeof renderProductDetailPage === "function") {
+            renderProductDetailPage();
+        }
         showSyncNotice(`Supabase Sync Error: ${err.message}`, true);
     }
 }
 
 function detectSizeGroup(sizeStr) {
     const clean = (sizeStr || "").trim().toLowerCase();
-    if (!clean || clean === "no size" || clean === "none" || clean.includes("no size")) {
-        return "none";
-    }
-    if (clean === "free size" || clean === "free" || clean.includes("free size")) {
-        return "free";
-    }
+    if (!clean || clean === "no size" || clean === "none" || clean.includes("no size")) return "none";
+    if (clean === "free size" || clean === "free" || clean.includes("free size")) return "free";
     const parts = clean.split(",").map(s => s.trim()).filter(Boolean);
-    if (parts.some(p => SIZE_PRESETS.waist.includes(p))) {
-        return "waist";
-    }
+    if (parts.some(p => SIZE_PRESETS.waist.includes(p))) return "waist";
     return "letter";
 }
 
 function buildSizePickerUI(prefix, initialSizeStr = "S, M, L, XL, XXL") {
     const group = detectSizeGroup(initialSizeStr);
-    const activeSet = new Set(
-        (initialSizeStr || "")
-            .split(",")
-            .map(s => s.trim())
-            .filter(Boolean)
-    );
+    const activeSet = new Set((initialSizeStr || "").split(",").map(s => s.trim()).filter(Boolean));
     return `
         <div id="${prefix}_sizePickerBox" style="border:1px solid #cbd5e1; border-radius:6px; padding:10px; background:#f8fafc; margin:6px 0;">
             <label style="font-size:12px; font-weight:700; color:#1e293b; display:block; margin-bottom:6px;">Size Option:</label>
@@ -267,12 +287,8 @@ function buildSizePickerUI(prefix, initialSizeStr = "S, M, L, XL, XXL") {
 }
 
 function renderSizeCheckboxesHtml(prefix, group, checkedSet = null) {
-    if (group === "none") {
-        return `<span style="font-size:12px; color:#475569; font-weight:600;">No Size সিলেক্ট করা আছে — নিচে Extra Size যোগ করলে সেটিও যুক্ত হবে।</span>`;
-    }
-    if (group === "free") {
-        return `<span style="font-size:12px; color:#047857; font-weight:600;">Free Size সিলেক্ট করা আছে।</span>`;
-    }
+    if (group === "none") return `<span style="font-size:12px; color:#475569; font-weight:600;">No Size সিলেক্ট করা আছে — নিচে Extra Size যোগ করলে সেটিও যুক্ত হবে।</span>`;
+    if (group === "free") return `<span style="font-size:12px; color:#047857; font-weight:600;">Free Size সিলেক্ট করা আছে।</span>`;
     const list = group === "waist" ? SIZE_PRESETS.waist : SIZE_PRESETS.letter;
     return list.map(sz => {
         const isChecked = checkedSet ? checkedSet.has(sz) : true;
@@ -291,16 +307,12 @@ function addCustomSizeOption(prefix) {
     const grpValEl = document.getElementById(`${prefix}_sizeGroupVal`);
     const raw = (input?.value || "").trim();
     if (!raw || !checksEl) return;
-
     if (grpValEl && (grpValEl.value === "none" || grpValEl.value === "free")) {
         grpValEl.value = "letter";
         checksEl.innerHTML = "";
     }
-
-    const newSizes = raw.split(",").map(s => s.trim()).filter(Boolean);
     const existingValues = new Set(Array.from(document.querySelectorAll(`.${prefix}_sz_cb`)).map(cb => cb.value.toLowerCase()));
-
-    newSizes.forEach(sz => {
+    raw.split(",").map(s => s.trim()).filter(Boolean).forEach(sz => {
         if (!existingValues.has(sz.toLowerCase())) {
             const label = document.createElement("label");
             label.style.cssText = "display:inline-flex; align-items:center; gap:4px; font-size:12px; background:#eff6ff; border:1px solid #3b82f6; padding:3px 8px; border-radius:4px; cursor:pointer;";
@@ -308,7 +320,6 @@ function addCustomSizeOption(prefix) {
             checksEl.appendChild(label);
         }
     });
-
     if (input) input.value = "";
 }
 
@@ -324,18 +335,14 @@ function switchSizePickerGroup(prefix, group) {
             btn.style.color = active ? "#fff" : (g === "free" ? "#059669" : g === "none" ? "#334155" : "#2563eb");
         }
     });
-    if (checksEl) {
-        checksEl.innerHTML = renderSizeCheckboxesHtml(prefix, group, null);
-    }
+    if (checksEl) checksEl.innerHTML = renderSizeCheckboxesHtml(prefix, group, null);
 }
 
 function getSelectedSizeFromPicker(prefix) {
     const grpValEl = document.getElementById(`${prefix}_sizeGroupVal`);
     const group = grpValEl ? grpValEl.value : "none";
     const checked = Array.from(document.querySelectorAll(`.${prefix}_sz_cb:checked`)).map(cb => cb.value.trim()).filter(Boolean);
-    if (checked.length > 0) {
-        return checked.join(", ");
-    }
+    if (checked.length > 0) return checked.join(", ");
     if (group === "free") return "Free Size";
     if (group === "none") return "No Size";
     const fallbackList = group === "waist" ? SIZE_PRESETS.waist : SIZE_PRESETS.letter;
@@ -381,7 +388,7 @@ document.addEventListener("DOMContentLoaded", () => {
     renderAdminAnalytics();
     startSlider();
     syncFromSupabase();
-    syncOrdersFromBackend();
+    syncOrdersAcrossDevices();
 
     document.addEventListener("click", (e) => {
         const popup = document.getElementById("categoryPopup");
@@ -398,22 +405,14 @@ function renderCategories() {
     const popupGrid = document.getElementById("categoryPopupGrid");
     const adminCatSelect = document.getElementById("pCat");
     const homeStrip = document.getElementById("homeCategoryStrip");
-
     if (popupGrid) {
-        popupGrid.innerHTML = categoriesList.map(cat => {
-            const safeCat = cat.replace(/'/g, "\\'");
-            return `<button type="button" class="category-chip-btn" onclick="filterCategory('${safeCat}')">${cat}</button>`;
-        }).join("");
+        popupGrid.innerHTML = categoriesList.map(cat => `<button type="button" class="category-chip-btn" onclick="filterCategory('${cat.replace(/'/g, "\\'")}')">${cat}</button>`).join("");
     }
     if (adminCatSelect) {
         adminCatSelect.innerHTML = categoriesList.map(cat => `<option value="${cat}">${cat}</option>`).join("");
     }
     if (homeStrip) {
-        const popularCats = categoriesList.slice(0, 12);
-        homeStrip.innerHTML = popularCats.map(cat => {
-            const safeCat = cat.replace(/'/g, "\\'");
-            return `<button type="button" class="home-cat-pill" onclick="filterCategory('${safeCat}')">${cat}</button>`;
-        }).join("");
+        homeStrip.innerHTML = categoriesList.slice(0, 12).map(cat => `<button type="button" class="home-cat-pill" onclick="filterCategory('${cat.replace(/'/g, "\\'")}')">${cat}</button>`).join("");
     }
 }
 
@@ -480,8 +479,7 @@ function filterCategory(catName) {
     showView("category");
     const titleEl = document.getElementById("categoryTitle");
     if (titleEl) titleEl.innerText = "Category: " + catName;
-    const filtered = products.filter(p => p.category.toLowerCase() === catName.toLowerCase());
-    renderGrid("categoryGrid", filtered);
+    renderGrid("categoryGrid", products.filter(p => p.category.toLowerCase() === catName.toLowerCase()));
 }
 
 function handleSearch() {
@@ -489,8 +487,7 @@ function handleSearch() {
     showView("category");
     const titleEl = document.getElementById("categoryTitle");
     if (titleEl) titleEl.innerText = `Search Results: "${query}"`;
-    const filtered = products.filter(p => p.name.toLowerCase().includes(query) || p.category.toLowerCase().includes(query));
-    renderGrid("categoryGrid", filtered);
+    renderGrid("categoryGrid", products.filter(p => p.name.toLowerCase().includes(query) || p.category.toLowerCase().includes(query)));
 }
 
 function renderProducts() {
@@ -528,9 +525,7 @@ function renderGrid(containerId, list) {
     container.innerHTML = list.map(p => {
         const noSize = isNoSizeValue(p.size);
         const freeSize = isFreeSizeValue(p.size);
-        const sizeChoices = (!noSize && !freeSize)
-            ? p.size.split(",").map(s => s.trim()).filter(Boolean)
-            : [];
+        const sizeChoices = (!noSize && !freeSize) ? p.size.split(",").map(s => s.trim()).filter(Boolean) : [];
         const isStockOut = Boolean(p.isStockOut);
         const mainImg = (Array.isArray(p.images) && p.images[0]) ? p.images[0] : p.img;
 
@@ -621,10 +616,7 @@ function updateLookCard() {
 
 function pickMatchingProduct(targetCategories, usedIds = new Set()) {
     const normalizeCat = (c = "") => c.trim().toLowerCase();
-    const exactPool = products.filter(p =>
-        !usedIds.has(p.id) &&
-        targetCategories.some(cat => normalizeCat(p.category) === cat || normalizeCat(p.category).includes(cat))
-    );
+    const exactPool = products.filter(p => !usedIds.has(p.id) && targetCategories.some(cat => normalizeCat(p.category) === cat || normalizeCat(p.category).includes(cat)));
     if (exactPool.length > 0) return exactPool[Math.floor(Math.random() * exactPool.length)];
     const unusedPool = products.filter(p => !usedIds.has(p.id));
     if (unusedPool.length > 0) return unusedPool[Math.floor(Math.random() * unusedPool.length)];
@@ -665,12 +657,10 @@ async function generateCombinedOutfitPreview() {
     const statusEl = document.getElementById("combinedLookStatus");
     const imgEl = document.getElementById("combinedLookImg");
     const noteEl = document.getElementById("stylistNoteBox");
-
     if (selectedItems.length === 0) {
         if (statusEl) statusEl.innerText = "আগে অন্তত ১টি আইটেম সিলেক্ট করুন বা Random Look চাপুন।";
         return;
     }
-
     if (statusEl) statusEl.innerText = "Generating look & stylist note...";
     try {
         const res = await fetch("/api/generate-look", {
@@ -680,14 +670,8 @@ async function generateCombinedOutfitPreview() {
         });
         const data = await res.json();
         if (data.ok) {
-            if (imgEl && data.image) {
-                imgEl.src = data.image;
-                imgEl.style.display = "block";
-            }
-            if (noteEl && data.stylist_note) {
-                noteEl.innerText = data.stylist_note;
-                noteEl.style.display = "block";
-            }
+            if (imgEl && data.image) { imgEl.src = data.image; imgEl.style.display = "block"; }
+            if (noteEl && data.stylist_note) { noteEl.innerText = data.stylist_note; noteEl.style.display = "block"; }
             if (statusEl) statusEl.innerText = data.message || "Look generated!";
         }
     } catch (_) {
@@ -722,10 +706,7 @@ function calculateComboTotal() {
 }
 
 function addComboToCart() {
-    if (!activeCombo) {
-        alert("Please select all 3 items to build your combo first!");
-        return;
-    }
+    if (!activeCombo) { alert("Please select all 3 items to build your combo first!"); return; }
     cart.push({ id: Date.now(), name: activeCombo.name, price: activeCombo.price, selectedSize: "" });
     updateHeaderCounters();
     renderCartModal();
@@ -747,11 +728,7 @@ function renderReviews() {
             <h4><i class="fa-solid fa-user-circle"></i> ${r.name}</h4>
             ${r.fit ? `<span class="fit-tag"><i class="fa-solid fa-shirt"></i> Fit: ${r.fit}</span>` : ""}
             <p>${r.comment}</p>
-            ${r.images && r.images.length > 0 ? `
-                <div class="review-images-grid">
-                    ${r.images.map(imgUrl => `<img src="${imgUrl}">`).join("")}
-                </div>
-            ` : ""}
+            ${r.images && r.images.length > 0 ? `<div class="review-images-grid">${r.images.map(imgUrl => `<img src="${imgUrl}">`).join("")}</div>` : ""}
         </div>
     `).join("");
 }
@@ -782,10 +759,7 @@ function handleTrackOrder() {
     const phone = (document.getElementById("trackPhoneInput")?.value || "").trim();
     const resultBox = document.getElementById("trackResult");
     if (!resultBox) return;
-    if (!phone) {
-        resultBox.innerHTML = "<p style='color:red;'>Please enter a phone number.</p>";
-        return;
-    }
+    if (!phone) { resultBox.innerHTML = "<p style='color:red;'>Please enter a phone number.</p>"; return; }
     const userOrders = orders.filter(o => String(o.phone).trim() === phone);
     if (userOrders.length === 0) {
         resultBox.innerHTML = "<p style='color:#777;'>No orders found with this phone number.</p>";
@@ -805,10 +779,7 @@ function handleTrackOrder() {
 function addToCart(id, containerId = "") {
     const p = products.find(prod => prod.id === id);
     if (!p) return;
-    if (p.isStockOut) {
-        alert("এই প্রোডাক্টটি বর্তমানে Stock Out রয়েছে।");
-        return;
-    }
+    if (p.isStockOut) { alert("এই প্রোডাক্টটি বর্তমানে Stock Out রয়েছে।"); return; }
     let chosenSize = "";
     if (!isNoSizeValue(p.size)) {
         if (isFreeSizeValue(p.size)) {
@@ -883,12 +854,9 @@ function buildWhatsAppOrderUrl(order, areaText) {
     return `https://wa.me/${STORE_WHATSAPP_NUMBER}?text=${encodeURIComponent(msg)}`;
 }
 
-function handleOrderConfirm(e) {
+async function handleOrderConfirm(e) {
     e.preventDefault();
-    if (cart.length === 0) {
-        alert("Your cart is empty!");
-        return;
-    }
+    if (cart.length === 0) { alert("Your cart is empty!"); return; }
     const name = document.getElementById("custName").value;
     const phone = document.getElementById("custPhone").value;
     const address = document.getElementById("custAddress").value;
@@ -911,9 +879,16 @@ function handleOrderConfirm(e) {
         date: new Date().toLocaleDateString()
     };
 
-    orders = readOrdersFromStorage();
-    orders.unshift(newOrder);
+    orders = mergeOrdersUnique([newOrder]);
     safeSaveStorage("store_orders", orders);
+
+    try {
+        await sbRequest("orders", {
+            method: "POST",
+            headers: { "Prefer": "return=minimal" },
+            body: JSON.stringify({ id: newOrder.id, status: newOrder.status, data: newOrder })
+        });
+    } catch (_) {}
 
     fetch("/api/orders", {
         method: "POST",
@@ -951,8 +926,7 @@ function generateInvoiceSlip(order, areaText) {
         <h4 style="display:flex; justify-content:space-between; color:#1a365d; margin-top:5px;"><span>Grand Total:</span> <span>৳${order.total}</span></h4>
     `;
     if (waBox) {
-        const waUrl = buildWhatsAppOrderUrl(order, areaText);
-        waBox.innerHTML = `<a href="${waUrl}" target="_blank" class="btn-wa" style="display:block; text-align:center; padding:10px; border-radius:6px; color:#fff; text-decoration:none; font-weight:bold;"><i class="fa-brands fa-whatsapp"></i> Send Order Details via WhatsApp (Free)</a>`;
+        waBox.innerHTML = `<a href="${buildWhatsAppOrderUrl(order, areaText)}" target="_blank" class="btn-wa" style="display:block; text-align:center; padding:10px; border-radius:6px; color:#fff; text-decoration:none; font-weight:bold;"><i class="fa-brands fa-whatsapp"></i> Send Order Details via WhatsApp (Free)</a>`;
     }
 }
 
@@ -995,7 +969,7 @@ function renderAdminAnalytics() {
     orders = readOrdersFromStorage();
     const totalEl = document.getElementById("statTotalProducts");
     if (!totalEl) return;
-    const totalRev = orders.filter(o => o.status !== "Cancelled").reduce((sum, o) => sum + o.total, 0);
+    const totalRev = orders.filter(o => o.status !== "Cancelled").reduce((sum, o) => sum + Number(o.total || 0), 0);
     totalEl.innerText = products.length;
     document.getElementById("statTotalOrders").innerText = orders.length;
     document.getElementById("statRevenue").innerText = `৳${totalRev}`;
@@ -1027,7 +1001,7 @@ function renderAdminOrdersList() {
             </div>
             <p style="font-size:12px; color:#555; margin-top:4px;">Phone: ${o.phone} | Address: ${o.address || "N/A"}</p>
             <p style="font-size:11px; color:#475569; margin-top:4px;">
-                <strong>Items:</strong> ${o.items.map(i => `${i.name}${i.selectedSize ? ` (${i.selectedSize})` : ""}`).join(", ")}
+                <strong>Items:</strong> ${(o.items || []).map(i => `${i.name}${i.selectedSize ? ` (${i.selectedSize})` : ""}`).join(", ")}
             </p>
             <div style="margin-top:8px; display:flex; align-items:center; gap:8px;">
                 <span style="font-size:12px;">Status: <strong style="color:${o.status === "Cancelled" ? "#dc2626" : "#16a34a"};">${o.status}</strong></span>
@@ -1042,12 +1016,19 @@ function renderAdminOrdersList() {
     `).join("");
 }
 
-function updateOrderStatus(orderId, newStatus) {
+async function updateOrderStatus(orderId, newStatus) {
     orders = readOrdersFromStorage();
-    const order = orders.find(o => o.id === orderId);
+    const order = orders.find(o => Number(o.id) === Number(orderId));
     if (order) {
         order.status = newStatus;
         safeSaveStorage("store_orders", orders);
+        try {
+            await sbRequest(`orders?id=eq.${orderId}`, {
+                method: "PATCH",
+                headers: { "Prefer": "return=minimal" },
+                body: JSON.stringify({ status: newStatus, data: order })
+            });
+        } catch (_) {}
         fetch(`/api/orders/${orderId}`, {
             method: "PATCH",
             headers: { "Content-Type": "application/json" },
@@ -1104,8 +1085,7 @@ async function uploadMultipleFilesSmart(fileInput, maxFiles = 10, maxWidth = 600
     if (files.length === 0) throw new Error("অন্তত ১টি ছবি সিলেক্ট করুন।");
     const urls = [];
     for (const f of files) {
-        const url = await uploadSingleFileSmart(f, maxWidth, maxHeight, quality);
-        urls.push(url);
+        urls.push(await uploadSingleFileSmart(f, maxWidth, maxHeight, quality));
     }
     return urls;
 }
@@ -1128,9 +1108,7 @@ async function handleAddProduct(e) {
     if (!nameVal) { alert("Product Name লিখো ভাই!"); nameInput?.focus(); return; }
     if (!priceVal || priceVal <= 0) { alert("সঠিক Price লেখো!"); priceInput?.focus(); return; }
     if (!fileInput?.files?.length) { alert("১ থেকে ১০টি ছবি সিলেক্ট করো!"); return; }
-    if (fileInput.files.length > 10) {
-        alert("সর্বোচ্চ ১০টি ছবি আপলোড করা যাবে। প্রথম ১০টি ছবি নেওয়া হবে।");
-    }
+    if (fileInput.files.length > 10) alert("সর্বোচ্চ ১০টি ছবি আপলোড করা যাবে। প্রথম ১০টি ছবি নেওয়া হবে।");
 
     const submitBtn = document.querySelector("#adminAddProduct button[type='submit']") || document.querySelector("#adminAddProduct button");
     const prevText = submitBtn ? submitBtn.innerText : "Save Product";
@@ -1138,9 +1116,7 @@ async function handleAddProduct(e) {
     try {
         if (submitBtn) { submitBtn.disabled = true; submitBtn.innerText = "Uploading..."; }
         const uploadedImages = await uploadMultipleFilesSmart(fileInput, 10, 600, 600, 0.75);
-        const chosenSizes = document.getElementById("addProd_sizePickerBox")
-            ? getSelectedSizeFromPicker("addProd")
-            : (document.getElementById("pSize")?.value || "No Size");
+        const chosenSizes = document.getElementById("addProd_sizePickerBox") ? getSelectedSizeFromPicker("addProd") : (document.getElementById("pSize")?.value || "No Size");
 
         const newProd = {
             id: Math.floor(Date.now() / 1000) * 1000 + Math.floor(Math.random() * 900),

@@ -14,6 +14,9 @@ function checkAdminSession() {
         renderAdminBannerList();
         renderAdminOrdersList();
         renderAdminAnalytics();
+        if (typeof syncOrdersAcrossDevices === "function") {
+            syncOrdersAcrossDevices();
+        }
     } else {
         if (loginScreen) loginScreen.style.display = "flex";
         if (dashScreen) dashScreen.style.display = "none";
@@ -52,6 +55,8 @@ function switchAdminPageTab(tabId, ev) {
         renderAdminQuestionsList();
     } else if (tabId === "reviews") {
         renderAdminReviewsList();
+    } else if (tabId === "manageOrders" && typeof syncOrdersAcrossDevices === "function") {
+        syncOrdersAcrossDevices();
     }
 }
 
@@ -102,7 +107,6 @@ function renderAdminQuestionsList() {
         container.innerHTML = "<p style='color:#777;'>কোনো কাস্টমার প্রশ্ন এখনো আসেনি।</p>";
         return;
     }
-
     container.innerHTML = productQuestions.map(q => `
         <div class="admin-qa-box">
             <div class="admin-qa-meta">
@@ -135,7 +139,6 @@ function renderAdminReviewsList() {
         container.innerHTML = "<p style='color:#777;'>কোনো রিভিউ নেই।</p>";
         return;
     }
-
     container.innerHTML = reviews.map((r, idx) => `
         <div class="admin-rev-row">
             <div>

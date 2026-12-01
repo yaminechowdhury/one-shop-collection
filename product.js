@@ -12,9 +12,7 @@ function setDetailSlide(idx) {
     if (!currentDetailImages.length) return;
     currentDetailSlideIdx = ((idx % currentDetailImages.length) + currentDetailImages.length) % currentDetailImages.length;
     const mainImg = document.getElementById("detailMainSlideImg");
-    if (mainImg) {
-        mainImg.src = currentDetailImages[currentDetailSlideIdx];
-    }
+    if (mainImg) mainImg.src = currentDetailImages[currentDetailSlideIdx];
     document.querySelectorAll(".detail-thumb-img").forEach((thumb, i) => {
         thumb.classList.toggle("active", i === currentDetailSlideIdx);
     });
@@ -34,7 +32,14 @@ function renderProductDetailPage() {
     if (!container) return;
 
     const pid = getProductIdFromUrl();
-    const prod = products.find(p => Number(p.id) === pid) || products[0];
+    const matchedProd = pid ? products.find(p => Number(p.id) === pid) : null;
+
+    if (!matchedProd && !isSupabaseCatalogLoaded && pid) {
+        container.innerHTML = "<p style='padding:20px; text-align:center; color:#475569;'>প্রোডাক্টের তথ্য লোড হচ্ছে...</p>";
+        return;
+    }
+
+    const prod = matchedProd || (!pid ? products[0] : null);
     if (!prod) {
         container.innerHTML = "<p>প্রোডাক্ট পাওয়া যায়নি। <a href='index.html'>হোমে ফিরুন</a></p>";
         return;
@@ -43,16 +48,12 @@ function renderProductDetailPage() {
     activeDetailProduct = prod;
     document.title = `${prod.name} — One Shop Collection`;
 
-    currentDetailImages = Array.isArray(prod.images) && prod.images.length > 0
-        ? prod.images.slice(0, 10)
-        : [prod.img];
+    currentDetailImages = Array.isArray(prod.images) && prod.images.length > 0 ? prod.images.slice(0, 10) : [prod.img];
     currentDetailSlideIdx = 0;
 
     const noSize = isNoSizeValue(prod.size);
     const freeSize = isFreeSizeValue(prod.size);
-    const sizeList = (!noSize && !freeSize)
-        ? prod.size.split(",").map(s => s.trim()).filter(Boolean)
-        : [];
+    const sizeList = (!noSize && !freeSize) ? prod.size.split(",").map(s => s.trim()).filter(Boolean) : [];
 
     const sizeHtml = sizeList.length > 0
         ? `
@@ -109,10 +110,7 @@ function renderProductDetailPage() {
 
 function detailAddToCart(openCheckoutImmediately = false) {
     if (!activeDetailProduct) return;
-    if (activeDetailProduct.isStockOut) {
-        alert("এই প্রোডাক্টটি বর্তমানে Stock Out রয়েছে।");
-        return;
-    }
+    if (activeDetailProduct.isStockOut) { alert("এই প্রোডাক্টটি বর্তমানে Stock Out রয়েছে।"); return; }
     let chosenSize = "";
     if (!isNoSizeValue(activeDetailProduct.size)) {
         if (isFreeSizeValue(activeDetailProduct.size)) {
@@ -121,31 +119,21 @@ function detailAddToCart(openCheckoutImmediately = false) {
             chosenSize = document.getElementById("detailSizeSelect")?.value || activeDetailProduct.size.split(",")[0]?.trim() || "";
         }
     }
-    cart.push({
-        id: activeDetailProduct.id,
-        name: activeDetailProduct.name,
-        price: activeDetailProduct.price,
-        selectedSize: chosenSize
-    });
+    cart.push({ id: activeDetailProduct.id, name: activeDetailProduct.name, price: activeDetailProduct.price, selectedSize: chosenSize });
     updateHeaderCounters();
     renderCartModal();
-    if (openCheckoutImmediately) {
-        openModal("cartModal");
-    } else {
-        alert("প্রোডাক্টটি কার্টে যুক্ত হয়েছে!");
-    }
+    if (openCheckoutImmediately) openModal("cartModal");
+    else alert("প্রোডাক্টটি কার্টে যুক্ত হয়েছে!");
 }
 
 function renderProductQuestions(productId) {
     const listEl = document.getElementById("productQaList");
     if (!listEl) return;
-
     const qList = productQuestions.filter(q => Number(q.productId) === Number(productId));
     if (qList.length === 0) {
         listEl.innerHTML = "<p class='qa-empty'>এই প্রোডাক্টে এখনো কোনো প্রশ্ন করা হয়নি।</p>";
         return;
     }
-
     listEl.innerHTML = qList.map(q => `
         <div class="qa-item-card">
             <div class="qa-q-row">
@@ -153,10 +141,7 @@ function renderProductQuestions(productId) {
                 <span>${q.question}</span>
             </div>
             <div class="qa-a-row">
-                ${q.reply
-                    ? `<strong><i class="fa-solid fa-reply"></i> Admin Reply:</strong> <span>${q.reply}</span>`
-                    : `<span class="qa-pending">অ্যাডমিনের উত্তরের অপেক্ষায়...</span>`
-                }
+                ${q.reply ? `<strong><i class="fa-solid fa-reply"></i> Admin Reply:</strong> <span>${q.reply}</span>` : `<span class="qa-pending">অ্যাডমিনের উত্তরের অপেক্ষায়...</span>`}
             </div>
         </div>
     `).join("");
@@ -168,8 +153,7 @@ function handleQuestionSubmit(e) {
     const userName = (document.getElementById("qUserName")?.value || "").trim();
     const question = (document.getElementById("qText")?.value || "").trim();
     if (!userName || !question) return;
-
-    const newQ = {
+    productQuestions.unshift({
         id: Date.now(),
         productId: activeDetailProduct.id,
         productName: activeDetailProduct.name,
@@ -177,9 +161,7 @@ function handleQuestionSubmit(e) {
         question,
         reply: "",
         date: new Date().toLocaleDateString()
-    };
-
-    productQuestions.unshift(newQ);
+    });
     safeSaveStorage("store_product_questions", productQuestions);
     renderProductQuestions(activeDetailProduct.id);
     e.target.reset();
