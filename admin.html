@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin Panel — One Shop Collection</title>
+    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+</head>
+<body class="admin-body">
+    <div id="adminLoginScreen" class="admin-login-wrapper">
+        <div class="admin-login-card">
+            <div class="admin-login-badge"><i class="fa-solid fa-shield-halved"></i></div>
+            <h2>One Shop Admin</h2>
+            <p>অ্যাডমিন প্যানেলে প্রবেশ করতে পাসওয়ার্ড দিন</p>
+            <form onsubmit="handleAdminPageLogin(event)">
+                <input type="password" id="adminPagePinInput" placeholder="Enter Admin Password" required>
+                <button type="submit" class="submit-btn admin-login-submit">
+                    <i class="fa-solid fa-right-to-bracket"></i> Login to Admin Panel
+                </button>
+            </form>
+            <a href="index.html" class="back-store-link"><i class="fa-solid fa-arrow-left"></i> Back to Store</a>
+        </div>
+    </div>
+
+    <div id="adminDashboardScreen" class="admin-dashboard-wrapper" style="display:none;">
+        <header class="admin-page-header">
+            <div>
+                <h2>⚡ Smart Admin Command Center</h2>
+                <p>One Shop Collection — Complete Store Management</p>
+            </div>
+            <div class="admin-header-btns">
+                <a href="index.html" class="top-link-btn"><i class="fa-solid fa-store"></i> View Store</a>
+                <button type="button" class="admin-logout-btn" onclick="logoutAdminPage()">
+                    <i class="fa-solid fa-right-from-bracket"></i> Logout
+                </button>
+            </div>
+        </header>
+
+        <div class="admin-page-container">
+            <div class="admin-tabs">
+                <button class="active" onclick="switchAdminPageTab('analytics', event)">📊 Analytics</button>
+                <button onclick="switchAdminPageTab('addProduct', event)">➕ Add Product</button>
+                <button onclick="switchAdminPageTab('manageProducts', event)">📦 Bulk & Edit</button>
+                <button onclick="switchAdminPageTab('categories', event)">🗂️ Categories</button>
+                <button onclick="switchAdminPageTab('questions', event)">💬 Q&A Reply</button>
+                <button onclick="switchAdminPageTab('reviews', event)">⭐ Reviews</button>
+                <button onclick="switchAdminPageTab('manageOrders', event)">🚚 Orders</button>
+                <button onclick="switchAdminPageTab('addBanner', event)">🖼️ Banners</button>
+                <button onclick="switchAdminPageTab('manageLogo', event)">🏷️ Logo</button>
+            </div>
+
+            <div class="admin-tab-content active" id="adminAnalytics">
+                <div class="analytics-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-bottom: 20px;">
+                    <div class="stat-card" style="background: #e0f2fe; padding: 15px; border-radius: 8px; text-align: center;">
+                        <h3 id="statTotalProducts" style="color: #0284c7; font-size: 24px;">0</h3>
+                        <p style="font-size: 12px; color: #0369a1;">Total Products</p>
+                    </div>
+                    <div class="stat-card" style="background: #fef3c7; padding: 15px; border-radius: 8px; text-align: center;">
+                        <h3 id="statTotalOrders" style="color: #d97706; font-size: 24px;">0</h3>
+                        <p style="font-size: 12px; color: #b45309;">Total Orders</p>
+                    </div>
+                    <div class="stat-card" style="background: #dcfce7; padding: 15px; border-radius: 8px; text-align: center;">
+                        <h3 id="statRevenue" style="color: #15803d; font-size: 24px;">৳0</h3>
+                        <p style="font-size: 12px; color: #166534;">Total Revenue</p>
+                    </div>
+                    <div class="stat-card" style="background: #f3e8ff; padding: 15px; border-radius: 8px; text-align: center;">
+                        <h3 id="statReviews" style="color: #7e22ce; font-size: 24px;">0</h3>
+                        <p style="font-size: 12px; color: #6b21a8;">Customer Reviews</p>
+                    </div>
+                </div>
+                <div style="background: #f8fafc; padding: 15px; border-radius: 8px; border: 1px solid #e2e8f0;">
+                    <h4>Recent Activity Summary</h4>
+                    <ul id="analyticsSummaryList" style="margin-left: 20px; font-size: 13px; margin-top: 8px; line-height: 1.8;"></ul>
+                </div>
+            </div>
+
+            <div class="admin-tab-content" id="adminAddProduct">
+                <form onsubmit="handleAddProduct(event)">
+                    <input type="text" id="pName" placeholder="Product Name" required>
+                    <input type="number" id="pPrice" placeholder="Price (৳)" required>
+
+                    <label class="file-upload-label">
+                        <span>Select Product Pictures (1 to 10 images):</span>
+                        <input type="file" id="pImgFile" accept="image/*" multiple required>
+                    </label>
+
+                    <select id="pCat" required></select>
+                    <input type="text" id="pSize" placeholder="Sizes (e.g. M, L, XL)">
+                    <textarea id="pDesc" placeholder="Product Details" required></textarea>
+
+                    <label style="display: flex; align-items: center; gap: 8px; font-weight: 500; cursor: pointer;">
+                        <input type="checkbox" id="pIsFeatured" style="width: 18px; height: 18px;"> Show in Featured Products (Home)
+                    </label>
+                    <button type="submit" class="submit-btn">Save Product</button>
+                </form>
+            </div>
+
+            <div class="admin-tab-content" id="adminManageProducts">
+                <div class="bulk-toolbar">
+                    <div class="bulk-top-row">
+                        <label class="bulk-select-all">
+                            <input type="checkbox" id="selectAllProductsCheck" onchange="toggleSelectAllProducts(this.checked)">
+                            <span>Select All (<span id="selectedProductCount">0</span> selected)</span>
+                        </label>
+                        <input type="text" id="adminProdSearch" placeholder="Search product or category..." onkeyup="renderAdminProductList()" class="bulk-search-input">
+                    </div>
+                    <div class="bulk-action-buttons">
+                        <button type="button" class="bulk-btn feature-btn" onclick="bulkToggleFeature(true)">⭐ Feature Selected</button>
+                        <button type="button" class="bulk-btn unfeature-btn" onclick="bulkToggleFeature(false)">Unfeature Selected</button>
+                        <button type="button" class="bulk-btn delete-btn" onclick="bulkDeleteProducts()">🗑️ Delete Selected</button>
+                    </div>
+                </div>
+                <div id="adminProductList"></div>
+            </div>
+
+            <div class="admin-tab-content" id="adminCategories">
+                <h3>Manage Store Categories</h3>
+                <form onsubmit="handleAddCategory(event)" class="inline-add-form">
+                    <input type="text" id="newCategoryName" placeholder="New Category Name (e.g. Winter Coat)" required>
+                    <button type="submit" class="submit-btn">Add Category</button>
+                </form>
+                <div id="adminCategoryManagerList" class="cat-manage-list"></div>
+            </div>
+
+            <div class="admin-tab-content" id="adminQuestions">
+                <h3>Customer Product Questions & Admin Replies</h3>
+                <div id="adminQuestionsList"></div>
+            </div>
+
+            <div class="admin-tab-content" id="adminReviews">
+                <h3>Manage Customer Reviews</h3>
+                <div id="adminReviewsList"></div>
+            </div>
+
+            <div class="admin-tab-content" id="adminManageOrders">
+                <div id="adminOrdersList"></div>
+            </div>
+
+            <div class="admin-tab-content" id="adminAddBanner">
+                <form onsubmit="handleAddBanner(event)">
+                    <label class="file-upload-label">
+                        <span>Select Banner Image:</span>
+                        <input type="file" id="bImgFile" accept="image/*" required>
+                    </label>
+                    <button type="submit" class="submit-btn">Add Banner Slide</button>
+                </form>
+                <div class="banner-admin-actions">
+                    <button type="button" class="bulk-btn unfeature-btn" onclick="resetDefaultBanners()">Reset Default Banners</button>
+                </div>
+                <div id="bannerListAdmin" style="margin-top:15px;"></div>
+            </div>
+
+            <div class="admin-tab-content" id="adminManageLogo">
+                <form onsubmit="handleUpdateLogo(event)">
+                    <label class="file-upload-label">
+                        <span>Select Page Logo:</span>
+                        <input type="file" id="logoFile" accept="image/*" required>
+                    </label>
+                    <button type="submit" class="submit-btn">Update Website Logo</button>
+                </form>
+                <button onclick="handleRemoveLogo()" style="margin-top: 10px; background: #e74c3c; color: white; border: none; padding: 8px 12px; border-radius: 4px; cursor: pointer;">Remove Logo</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="script.js?v=3.0"></script>
+    <script src="admin.js?v=3.0"></script>
+</body>
+</html>
